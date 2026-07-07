@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+SHADERS_DIR="$HOME/shaders"
+STATE_FILE="$HOME/.cache/niri-animation-index"
+ANIM_FILE="$HOME/.config/niri/config.d/60-animations.kdl"
+
+mapfile -t SHADERS < <(
+    find "$SHADERS_DIR" -mindepth 1 -maxdepth 1 -type d \
+    -exec test -f "{}/open.glsl" \; \
+    -exec test -f "{}/close.glsl" \; \
+    -print | sort
+)
+
+count=${#SHADERS[@]}
+
+if [ "$count" -eq 0 ]; then
+    notify-send "Niri Animation" "No valid shaders found"
+    exit 1
+fi
+
+index=0
+[[ -f "$STATE_FILE" ]] && index=$(cat "$STATE_FILE")
+
+if [ "$index" -ge "$count" ]; then
+    index=0
+fi
+
+shader="${SHADERS[$index]}"
+name="$(basename "$shader")"
+
+open_shader="$(cat "$shader/open.glsl")"
+close_shader="$(cat "$shader/close.glsl")"
+
+duration=500
+curve="ease-out-cubic"
+
+if [[ -f "$shader/config" ]]; then
+    tmp_duration=$(grep '^duration-ms' "$shader/config" | awk '{print $2}' || true)
+    tmp_curve=$(grep '^curve' "$shader/config" | cut -d'"' -f2 || true)
+
+    [[ -n "$tmp_duration" ]] && duration="$tmp_duration"
+    duration=$(( duration * 2 ))
+    [[ -n "$tmp_curve" ]] && curve="$tmp_curve"
+fi
+
+cat > "$ANIM_FILE" <<EOF
+animations {
+    window-open {
+        duration-ms $duration
+        curve "$curve"
+
+        custom-shader r"
+$open_shader
+        "
+    }
+
+    window-close {
+        duration-ms $duration
+        curve "$curve"
+
+        custom-shader r"
+$close_shader
+        "
+    }
+}
+EOF
+
+if niri validate >/dev/null 2>&1; then
+    niri msg action load-config-file
+    notify-send "Niri Animation" "$name ($((index+1))/$count)"
+else
+    notify-send "Niri Animation" "Shader invalid: $name"
+    exit 1
+fi
+
+echo $(( (index + 1) % count )) > "$STATE_FILE"
